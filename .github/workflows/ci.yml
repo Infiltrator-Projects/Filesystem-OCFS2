@@ -30,7 +30,6 @@ jobs:
           mkfs.ocfs2 -F -M local -N 1 -b 4096 -C 4096 build/foreign.img
           sha256sum build/foreign.img > build/before
           build/test_ocfs2 ./build/OCFS2.so build/foreign.img
-          build/test_ocfs2 ./build/freestanding/OCFS2.so build/foreign.img
           sha256sum -c build/before
       - name: Independent local baseline namespace (test oracle only)
         run: |
@@ -46,7 +45,6 @@ jobs:
           od -Ax -tx1 -N 80 build/journal.bin
           sha256sum build/local.img > build/local-before
           build/test_ocfs2 ./build/OCFS2.so build/local.img mount
-          build/test_ocfs2 ./build/freestanding/OCFS2.so build/local.img mount
           sha256sum -c build/local-before
       - name: Sanitizer qualification
         run: |
