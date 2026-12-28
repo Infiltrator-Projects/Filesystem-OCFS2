@@ -49,7 +49,14 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
     int rc=conflict(writer)?IFS_FS_BUSY:probe(h,&variant);
     if(!rc){
         uint8_t sb[512];rc=ifs_fs_host_read_bytes_v2(h,2u*B,sb,sizeof(sb));
-        if(!rc&&(variant!=12||le64(sb+232)!=ROOT||le64(sb+240)!=SYS||le32(sb+224)!=8)){
+        int local=!rc&&variant==12&&le64(sb+232)==ROOT&&le64(sb+240)==SYS&&le32(sb+224)==8;
+        /* mkfs.ocfs2 may use exactly the same directory inode numbers.
+         * Select the writer only if the journal extent also matches. */
+        if(local){
+            rc=ifs_fs_host_read_bytes_v2(h,(uint64_t)JOURNAL*B,sb,sizeof(sb));
+            local=!rc&&le64(sb+80)==JOURNAL&&le32(sb+20)==JLEN&&le64(sb+216)==LOG;
+        }
+        if(!rc&&!local){
             rc=writer?IFS_FS_UNSUPPORTED:mount_foreign(h,out,info);
         }else if(!rc){
             Volume *v=new_volume(h);
