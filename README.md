@@ -13,6 +13,8 @@
 - Treat any discovered incompatibility as a defect, even after a stable release. Keep implementation completion, original-system interoperability and release status distinct; explicitly record unverified scope and do not claim full compatibility before it is demonstrated.
 
 
+Read-only BOOT sessions can open a stable, clean image without requesting the writer’s exclusive lock. All updates still require exclusive access and durable writes. A shared read-only session does not coordinate with an external writer.
+
 ## Single-slot offline operations
 
 The standalone Common V2 module creates local 4 KiB OCFS2 media with a single slot and a native JBD2 journal. The writable profile requires 128 MiB through 2 GiB, 4 KiB aligned. The root contains the native lost+found directory and packs directory entries by their actual encoded size. Printable ASCII names can occupy 255 bytes. Free clusters and the inline extent list determine file capacity. Writes can use disjoint regions on either side of cluster group descriptors. Writes require exclusive durable access. Allocation skips each native cluster group descriptor. Relocation requires spare room for the destination and any requested growth gap.

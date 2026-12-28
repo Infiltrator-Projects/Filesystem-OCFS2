@@ -122,7 +122,7 @@ static void mount_expect(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct c
  assert(rc==want);if(!rc)assert(v&&core->unmount(v)==0);else assert(!v);assert(!c->allocs);
 }
 static void read_tests(const IfsFsCoreOpsV2*core,IfsFsHostRuntimeV2*h,struct context*c){
- populated();mount_expect(core,h,c,IFS_FS_ACCESS);h->capabilities|=IFS_FS_HOST_EXCLUSIVE;
+ populated();mount_expect(core,h,c,IFS_FS_OK);h->capabilities|=IFS_FS_HOST_EXCLUSIVE;
  void*v=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
  check_reader_lifetime(core, h);
  assert(core->mount(h,&v,&info)==0&&v&&info.free_bytes==(uint64_t)(SIZE/B-24-JOURNAL_N-4)*B);
@@ -163,7 +163,12 @@ int main(int argc,char **argv){
   h.logical_sector_bytes=h.physical_sector_bytes=c.sector;
   if(argc>=3){expect(core,&h,&c,IFS_FS_OK);if(argc==4){
    void*v=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
-   assert(core->mount(&h,&v,&info)==IFS_FS_ACCESS&&!v);
+   /* BOOT and image readers share stable read-only media. No write
+    * permission follows from a successful read-only mount. */
+   assert(core->mount(&h,&v,&info)==IFS_FS_OK&&v);
+   assert(core->write(v,"/proof.bin",0,"X",1)==IFS_FS_ACCESS);
+   assert(core->unmount(v)==IFS_FS_OK);
+   v=NULL;
    h.capabilities|=IFS_FS_HOST_EXCLUSIVE;
    int rc=core->mount(&h,&v,&info);if(rc)fprintf(stderr,"local OCFS2 mount failed: %d\n",rc);
    assert(rc==0&&v&&info.block_bytes==4096&&info.free_bytes>0);

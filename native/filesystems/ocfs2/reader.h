@@ -186,7 +186,7 @@ static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
 }
 static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
  if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
- *out=NULL;if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+ *out=NULL;if(!(h->capabilities&IFS_FS_HOST_READ_ONLY))return IFS_FS_ACCESS;
  uint32_t variant;int rc=identify(h,&variant);if(rc)return rc;
  uint8_t sb[B],sys[B],i[B],log[B];if(variant!=12u)return IFS_FS_UNSUPPORTED;
  rc=read_bytes(h,2u*B,sb,B);if(rc)return rc;
