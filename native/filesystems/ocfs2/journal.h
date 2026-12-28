@@ -126,7 +126,7 @@ static int decode(Volume *v,State *s)
         last=i+1;
         File *f=s->file+i;f->len=len;copy_bytes(f->name,d+12,len);
         rc=read_view(v,ino(i),p);if(rc)return rc;
-        if(le64(p+32)>(uint64_t)MAX_DATA*B||le16(p+192)||le16(p+196)>RUNS)
+        if(le64(p+32)>(uint64_t)s->end*B||le16(p+192)||le16(p+196)>RUNS)
             return IFS_FS_UNSUPPORTED;
         f->size=le32(p+32);f->stamp=le32(p+64);
         for(unsigned j=0;j<le16(p+196);j++){

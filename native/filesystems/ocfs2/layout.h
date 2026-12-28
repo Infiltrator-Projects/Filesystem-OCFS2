@@ -3,8 +3,8 @@
  * ocfs2_fs.h, mkfs.ocfs2/mkfs.c and libocfs2/mkjournal.c.
  * All disk addresses are partition relative Common V2 block numbers.
  */
-enum { CPG=(B-64)*8, MAX_GROUPS=17, FILES=20, NAME_LIMIT=63, RUNS=64,
-       MAX_DATA=16384, GLOBAL=4, ROOT, SYS, BAD, INODEMAP, SLOT, HEART,
+enum { CPG=(B-64)*8, MAX_GROUPS=17, FILES=(B-56)/16, NAME_LIMIT=255, RUNS=(B-208)/16,
+       GLOBAL=4, ROOT, SYS, BAD, INODEMAP, SLOT, HEART,
        BITMAP, ORPHAN, EXTENTMAP, USERMAP, JOURNAL, LOCAL, TRUNC,
        SUB=GLOBAL+32, LOST=SUB+1, RDIR=SUB+1024, SDIR, ODIR, LDIR,
        SLOTDATA, HEARTDATA, LOG=HEARTDATA+256, JLEN=2048, FIRST=LOG+JLEN };
@@ -90,6 +90,13 @@ static int claim(uint8_t *p,unsigned bit)
 }
 static int describe(State *s,Maps *m)
 {
+    /* '.' and '..' use 16 bytes apiece. 'lost+found' uses 24. */
+    unsigned room=B-56;
+    for(unsigned j=0;j<FILES;j++)if(s->file[j].len){
+        unsigned bytes=(12+s->file[j].len+3)&~3u;
+        if(bytes>room)return IFS_FS_NO_SPACE;
+        room-=bytes;
+    }
     int rc=0;
     group(m->sys,GLOBAL,INODEMAP,32,0,s->gen);
     group(m->user,SUB,USERMAP,1024,0,s->gen);

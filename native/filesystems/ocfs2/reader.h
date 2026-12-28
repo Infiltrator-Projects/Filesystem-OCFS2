@@ -182,7 +182,7 @@ static void destroy(Volume*v){
  v->h->release(v->h->context,v);}
 static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
  Volume*v=vol;if(!v||!i||i->structure_bytes<sizeof(*i))return IFS_FS_INVALID;
- i->variant=12;i->block_bytes=B;i->max_name_bytes=v->state?63:255;i->total_bytes=v->blocks*B;i->free_bytes=v->free*B;return 0;
+ i->variant=12;i->block_bytes=B;i->max_name_bytes=255;i->total_bytes=v->blocks*B;i->free_bytes=v->free*B;return 0;
 }
 static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
  if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
