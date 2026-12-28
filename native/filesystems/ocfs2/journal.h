@@ -94,9 +94,14 @@ static int render(Volume *v,State *s,Batch *out)
         clear(p,B);for(unsigned j=0;j<510;j++)p[j]=255;
         rc=record_page(v,NULL,SLOTDATA,p);
     }
-    for(unsigned i=0;!rc&&i<FILES;i++)if(s->file[i].len){
+    /* A freed inode must lose its valid flag in the transaction that
+     * releases its allocator bit. Otherwise a checker can resurrect a
+     * removed file whose former data blocks have already been reused. */
+    for(unsigned i=0;!rc&&i<FILES;i++){
         if(out&&equal((const uint8_t *)(s->file+i),(const uint8_t *)(((State *)v->state)->file+i),sizeof(File)))continue;
-        user_page(s,i,p);rc=record_page(v,out,ino(i),p);
+        if(s->file[i].len)user_page(s,i,p);
+        else clear(p,B);
+        rc=record_page(v,out,ino(i),p);
     }
     return rc;
 }
