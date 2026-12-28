@@ -50,19 +50,117 @@ jobs:
         run: |
           set -euo pipefail
           for sector in 512 4096; do
-            build/test_offline ./build/OCFS2.so "build/native-$sector.img" "$sector"
+            build/test_offline ./build/OCFS2.so "build/native-$sector.img" "$sector" "build/dirty-$sector.img"
             debugfs.ocfs2 -R 'stats' "build/native-$sector.img"
             debugfs.ocfs2 -R 'ls //' "build/native-$sector.img"
             fsck.ocfs2 -fn "build/native-$sector.img" 2>&1 | tee "build/fsck-$sector.log"
-            if grep -E '^\[[[:upper:]_0-9]+\]|\? [yn]
+            if grep -E '^\[[[:upper:]_0-9]+\]|\? [yn]$' "build/fsck-$sector.log"; then exit 1; fi
+          done
+      - name: Mount clean and interrupted copies using the independent kernel implementation
+        run: |
+          set -euo pipefail
+          if ! sudo modprobe ocfs2; then
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe ocfs2
+          fi
+          mkdir build/oracle
+          python3 - <<'PY'
+          with open("build/expected", "wb") as f:
+              for b in range(4033):
+                  page = bytearray((j ^ b ^ 0xa5) & 255 for j in range(4096))
+                  if b == 0:
+                      page[4093:] = b"ABC"
+                  if b == 1:
+                      page[:3] = b"DEF"
+                  f.write(page[:min(4096,16515075-b*4096)])
+          PY
+          test "$(stat -c %s build/expected)" = 16515075
+          for image in build/native-4096.img build/dirty-512.img; do
+            loop=$(sudo losetup --find --show "$image")
+            cleanup() {
+              if mountpoint -q build/oracle; then sudo umount build/oracle; fi
+              sudo losetup -d "$loop"
+            }
+            trap cleanup EXIT
+            if ! sudo mount -i -t ocfs2 -o rw "$loop" build/oracle; then
+              sudo dmesg | grep -i ocfs2 | tail -25
+              exit 1
+            fi
+            sudo cmp build/expected build/oracle/long-filename-across-slots.bin
+            printf KEEP | sudo cmp - build/oracle/blocker
+            cleanup
+            trap - EXIT
+            fsck.ocfs2 -fn "$image" 2>&1 | tee build/mounted-check.log
+            if grep -E '^\[[[:upper:]_0-9]+\]|\? [yn]$' build/mounted-check.log; then exit 1; fi
           done
       - name: Sanitizer qualification
         run: |
           make clean
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
 
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          path: Libraries
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Defragmenter
+          ref: 8c258ea4aa5eb0961a244509be7c7c6a00f64570
+          submodules: recursive
+          path: consumer
+          persist-credentials: false
+      - name: Exercise the extracted package with the actual Defragmenter media worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh scripts/build-release.sh portable dist
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          dpkg-deb -x "dist/infiltrator-filesystem-ocfs2_$(cat VERSION)_amd64.deb" "$work"
+          export IFS_TEST_MODULE_PARENT="$work/System"
+          module="$IFS_TEST_MODULE_PARENT/Filesystems/OCFS2.so"
+          cmp build/OCFS2.so "$module"
+          bash tests/check-single-driver.sh "$module"
+          sha256sum "$module"
+          cd consumer/defragger
+          common=$PWD/shared/infiltratr-common
+          sed "s/@DEFRAGMENTER_PACKAGE_VERSION@/$(cat VERSION)/" src/core/version.h.in > "$work/version.h"
+          # The consumer's testing switch selects a private module directory.
+          # All corpus, mutation and interruption code is the upstream worker.
+          cc -O2 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DIFS_MODULE_TESTING \
+            -Itest_media -Inative -Isrc/core -I"$work" -I"$common/include" \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            tests/test_test_media_raw.c tests/test_media_catalogue_fixture.c \
+            test_media/test_media_{raw,core,common_v2,reserved}.c \
+            native/filesystem_module_host.c src/core/ld_*.c \
+            "$common"/src/{arithmetic,core,token,posix,posix_io,posix_path,filesystem_module_loader,format,escape,posix_numeric}.c \
+            -o "$work/media" -lpthread -lcrypto -ldl -lm
+          for op in preflight preflight-corpus; do "$work/media" "$op" ocfs2; done
+          for op in qualify-create verify verify-corruption qualify-defrag; do
+            "$work/media" "$op" ocfs2 "$work/corpus.img"
+          done
+          "$work/media" qualify-create ocfs2 "$work/growth.img"
+          "$work/media" qualify-growth ocfs2 "$work/growth.img"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocfs2-tools
+          for img in "$work/corpus.img" "$work/growth.img"; do
+            fsck.ocfs2 -fn "$img" 2>&1 | tee "$work/check.log"
+            if grep -E '^\[[[:upper:]_0-9]+\]|\? [yn]$' "$work/check.log"; then exit 1; fi
+          done
+          "$work/media" preflight-mutations ocfs2
+          "$work/media" qualify-recovery ocfs2
+
   publish:
-    needs: recognition
+    needs: [recognition, media]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -122,73 +220,4 @@ jobs:
           test ! -e "/$pdf"
           test ! -e "/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "OCFS2 v$version" --notes "Bounded local single-slot OCFS2 read-only 4 KiB profile. Native cluster bitmap, journal admission, namespace and extent reads. Independent empty formatter and populated structural tests required by release CI; independent populated media, clustered locking, mutation and physical BOOT remain unqualified." "dist/$deb" "$run"
- "build/fsck-$sector.log"; then exit 1; fi
-          done
-      - name: Sanitizer qualification
-        run: |
-          make clean
-          make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
-
-  publish:
-    needs: recognition
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: Infiltrator-Projects/Libraries
-          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
-          path: Libraries
-          persist-credentials: false
-      - name: Build, test and publish the exact native provider
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version=$(cat VERSION)
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "Published version is immutable; increment VERSION for another release."
-            exit 0
-          fi
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          sh scripts/build-release.sh portable dist
-          common=$(git -C Libraries rev-parse HEAD)
-          curl -fsSL --retry 3 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" -o "$work/source.tar.gz"
-          curl -fsSL --retry 3 "https://codeload.github.com/Infiltrator-Projects/Libraries/tar.gz/$common" -o "$work/common.tar.gz"
-          source_hash=$(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)
-          common_hash=$(sha256sum "$work/common.tar.gz" | cut -d' ' -f1)
-          run="dist/filesystem-ocfs2-$version-native-installer.run"
-          sed -e "s/@SOURCE@/$GITHUB_SHA/g" -e "s/@COMMON@/$common/g" -e "s/@SOURCE_HASH@/$source_hash/g" -e "s/@COMMON_HASH@/$common_hash/g" -e "s/@VERSION@/$version/g" scripts/installer.in > "$run"
-          chmod +x "$run"
-          "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
-          deb="infiltrator-filesystem-ocfs2_${version}_amd64.deb"
-          pdf="System/Resources/Documentation/Filesystem-OCFS2.pdf"
-          so="System/Filesystems/OCFS2.so"
-          for package in "dist/$deb" "$work/native/$deb"; do
-            test "$(dpkg-deb -f "$package" Package)" = 'infiltrator-filesystem-ocfs2'
-            test "$(dpkg-deb -f "$package" Version)" = "$version"
-            test "$(dpkg-deb -f "$package" Architecture)" = amd64
-            expected=$(printf './%s\n' "$pdf" "$so" | sort)
-            actual=$(dpkg-deb --fsys-tarfile "$package" | tar -tf - | grep -v '/$' | sort)
-            test "$actual" = "$expected"
-            dpkg-deb -x "$package" "$work/extract"
-            cmp "docs/OCFS2.pdf" "$work/extract/$pdf"
-            test "$(nm -D --defined-only "$work/extract/$so" | awk '{print $3}')" = infiltrator_filesystem_api_v2
-          done
-          test ! -e "/$pdf"
-          test ! -e "/$so"
-          sudo dpkg -i "$work/native/$deb"
-          cmp "docs/OCFS2.pdf" "/$pdf"
-          cmp "$work/extract/$so" "/$so"
-          sudo dpkg --purge infiltrator-filesystem-ocfs2
-          test ! -e "/$pdf"
-          test ! -e "/$so"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "OCFS2 v$version" --notes "Bounded local single-slot OCFS2 read-only 4 KiB profile. Native cluster bitmap, journal admission, namespace and extent reads. Independent empty formatter and populated structural tests required by release CI; independent populated media, clustered locking, mutation and physical BOOT remain unqualified." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "OCFS2 v$version" --notes "Single-slot local OCFS2 formatter, ordinary file mutation, allocation, relocation and native JBD2 recovery. The workflow verifies independent media and the packaged driver. Clustered operation, arbitrary foreign-volume updates and physical boot remain outside this profile." "dist/$deb" "$run"
