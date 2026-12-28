@@ -46,6 +46,15 @@ jobs:
           sha256sum build/local.img > build/local-before
           build/test_ocfs2 ./build/OCFS2.so build/local.img mount
           sha256sum -c build/local-before
+      - name: Independent check of native single-slot media
+        run: |
+          set -eu
+          for sector in 512 4096; do
+            build/test_offline ./build/OCFS2.so "build/native-$sector.img" "$sector"
+            debugfs.ocfs2 -R 'stats' "build/native-$sector.img"
+            debugfs.ocfs2 -R 'ls //' "build/native-$sector.img"
+            fsck.ocfs2 -fn "build/native-$sector.img"
+          done
       - name: Sanitizer qualification
         run: |
           make clean

@@ -9,7 +9,7 @@ endif
 CFLAGS ?= -O2
 BASE = -std=c11 -Wall -Wextra -Werror -I Libraries/include
 SRC = native/filesystems/ocfs2/ocfs2.c
-HDR = native/filesystems/ocfs2/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
+HDR = $(wildcard native/filesystems/ocfs2/*.h)  native/filesystems/ocfs2/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
 .PHONY: all check clean
 all: build/OCFS2.so
 build/OCFS2.so: $(SRC) $(HDR) Makefile $(BYTE_OBJECT)
@@ -21,9 +21,14 @@ endif
 build/test_ocfs2: tests/test_ocfs2.c Libraries/tests/filesystem_reader_lifetime.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl -pthread
-check: all build/test_ocfs2
+build/test_offline: tests/test_offline.c Makefile
+	mkdir -p build
+	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
+check: all build/test_ocfs2 build/test_offline
 	test "$$(nm -D --defined-only build/OCFS2.so | awk '{print $$3}')" = infiltrator_filesystem_api_v2
 	build/test_ocfs2 ./build/OCFS2.so
+	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	for s in 512 4096; do build/test_offline ./build/OCFS2.so "$$d/test-$$s.img" $$s; done
 clean:
 	rm -rf build
 
