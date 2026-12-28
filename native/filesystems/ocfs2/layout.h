@@ -55,7 +55,7 @@ static int geometry(const Volume *v,State *s)
     uint64_t bytes=v->h->volume_bytes;
     if(bytes<(128u<<20)||bytes>(UINT64_C(2)<<30)||bytes%B||
        B%v->h->logical_sector_bytes)return IFS_FS_UNSUPPORTED;
-    clear(s,sizeof(*s));s->end=(unsigned)(bytes/B);
+    clear_bytes(s,sizeof(*s));s->end=(unsigned)(bytes/B);
     s->groups=(s->end+CPG-1)/CPG;
     return s->groups<=MAX_GROUPS?0:IFS_FS_UNSUPPORTED;
 }
