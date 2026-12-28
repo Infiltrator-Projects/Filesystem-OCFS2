@@ -82,7 +82,7 @@ jobs:
               sudo losetup -d "$loop"
             }
             trap cleanup EXIT
-            if ! sudo mount -i -t ocfs2 -o rw "$loop" build/oracle; then
+            if ! sudo mount -i -t ocfs2 -o rw,heartbeat=none "$loop" build/oracle; then
               sudo dmesg | grep -i ocfs2 | tail -25
               exit 1
             fi
