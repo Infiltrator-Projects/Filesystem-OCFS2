@@ -5,7 +5,6 @@
  * slot, clean journal, ordinary/inline directories and file data.
  */
 #define B 4096u
-#define LIMIT (UINT64_C(1)<<23)
 typedef struct {
     IfsFsSessionLinkV2 session;
     IfsFsHostRuntimeV2 runtime;
@@ -89,8 +88,8 @@ static int name_eq(const uint8_t*p,const char*q,unsigned n){for(unsigned j=0;j<n
  * follow the on-disk dot entries as caller-supplied path components. */
 static int scan(Volume*v,const uint8_t*i,const char*name,unsigned len,uint32_t index,uint64_t*out,char*found,unsigned*flen){
  uint64_t size=le64(i+32),self=le64(i+80);int inl=(le16(i+118)&1u)!=0;
- uint8_t page[B];unsigned matches=0,dots=0,parents=0;uint32_t ordinal=0;
- if((le16(i+40)&0170000u)!=0040000u||!size||size>UINT64_C(64)*1024u*1024u)return IFS_FS_UNSUPPORTED;
+ uint8_t page[B];unsigned matches=0,dots=0,parents=0;uint64_t ordinal=0;
+ if((le16(i+40)&0170000u)!=0040000u||!size)return IFS_FS_UNSUPPORTED;
  if(!inl&&size%B)return IFS_FS_CORRUPT;
  for(uint64_t off=0;off<size;){
   unsigned bytes=inl?(unsigned)size:B,limit=bytes;
@@ -113,7 +112,7 @@ static int scan(Volume*v,const uint8_t*i,const char*name,unsigned len,uint32_t i
     if(n==1u&&d[12]=='.'){if(id!=self||++dots!=1u)return IFS_FS_CORRUPT;}
     else if(n==2u&&d[12]=='.'&&d[13]=='.'){if(++parents!=1u)return IFS_FS_CORRUPT;}
     else {
-     if((name&&n==len&&name_eq(d+12,name,n))||(!name&&ordinal==index)){
+     if((name&&n==len&&name_eq(d+12,name,n))||(!name&&index!=UINT32_MAX&&ordinal==index)){
       if(++matches!=1u)return IFS_FS_CORRUPT;
       *out=id;*flen=n;for(unsigned j=0;j<n;j++)found[j]=(char)d[12+j];found[n]=0;
      }
@@ -191,10 +190,12 @@ static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*
  uint8_t sb[B],sys[B],i[B],log[B];if(variant!=12u)return IFS_FS_UNSUPPORTED;
  rc=read_bytes(h,2u*B,sb,B);if(rc)return rc;
  const uint8_t*s=sb+192;uint32_t features=le32(s+32);
- /* Reject clustered, multi-slot, indexed, reflink and xattr layouts.
-  * Sparse, inline, metadata ECC, backup superblock and JBD2 are admitted. */
- if(le16(s+8)||le16(s+66)||le32(s+60)!=12u||le16(s+64)!=1u||!(features&8u)||(features&~0x858u)||
-    (le32(s+28)&~3u)||(le32(s+36)&~1u)||le32(sb+20)>LIMIT)return IFS_FS_UNSUPPORTED;
+ /* The local formatter may enable extended slots, xattrs, indexing,
+  * refcount trees, discontiguous groups and direct append. Decode each
+  * inode and extent independently and refuse unhandled record types.
+  * Allocation comes from the global cluster bitmap, not inode groups. */
+ if(le16(s+8)||le16(s+66)||le32(s+60)!=12u||le16(s+64)!=1u||!(features&8u)||(features&~0xbf58u)||
+    (le32(s+28)&~3u)||(le32(s+36)&~1u))return IFS_FS_UNSUPPORTED;
  Volume*v=h->allocate(h->context,sizeof(*v));if(!v)return IFS_FS_NO_MEMORY;
  clear(v,sizeof(*v));ifs_fs_session_copy_host_v2(&v->runtime, h);
  v->h=&v->runtime;v->blocks=le32(sb+20);v->root=le64(s+40);v->sys=le64(s+48);v->first=le64(s+72);v->gen=le32(sb+96);v->features=features;
@@ -218,7 +219,7 @@ static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*
    * and the OCFS2 journal inode is explicitly not dirty. Do not
    * interpret a nonzero start as generally safe or replay anything. */
   if(!rc&&start){
-   if(start!=1u||first!=1u||sequence!=1u||max>32768u)rc=IFS_FS_UNSUPPORTED;
+   if(start!=1u||first!=1u||sequence!=1u)rc=IFS_FS_UNSUPPORTED;
    for(uint32_t k=first;!rc&&k<max;k++){
     rc=payload(v,i,(uint64_t)k*B,log,B,0);
     if(!rc&&nonzero(log,B))rc=IFS_FS_UNSUPPORTED;
@@ -246,8 +247,7 @@ static int resolve(Volume*v,const char*path,uint8_t*i,const char**name,unsigned*
  if(!v||!path||path[0]!='/')return IFS_FS_INVALID;
  int rc=inode(v,v->root,i);if(rc)return rc;
  *name=path;*n=1;const char*p=path+1;
- for(unsigned depth=0;*p;depth++){
-  if(depth>=64u)return IFS_FS_UNSUPPORTED;
+ while (*p) {
   unsigned len=0;while(p[len]&&p[len]!='/'){if(len==255u)return IFS_FS_INVALID;len++;}
   if(!len||(len==1u&&p[0]=='.')||(len==2u&&p[0]=='.'&&p[1]=='.'))return IFS_FS_INVALID;
   uint64_t id;rc=lookup(v,i,p,len,&id);if(rc)return rc;
