@@ -14,6 +14,8 @@ typedef struct {
  uint32_t gen,features;
  uint8_t *allocated;
  int verified;
+ void *state,*plan,*pending;
+ unsigned dirty,seq,pos;
 } Volume;
 
 static IfsFsSessionRegistryV2 sessions = IFS_FS_SESSION_REGISTRY_INIT_V2;
@@ -172,12 +174,17 @@ static int load_bitmap(Volume*v,uint64_t id,const uint8_t*i){
  return rc;
 }
 static uint32_t be32(const uint8_t*p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
-static void destroy(Volume*v){if(v->allocated)v->h->release(v->h->context,v->allocated);v->h->release(v->h->context,v);}
+static void destroy(Volume*v){
+ if(v->state)v->h->release(v->h->context,v->state);
+ if(v->plan)v->h->release(v->h->context,v->plan);
+ if(v->pending)v->h->release(v->h->context,v->pending);
+ if(v->allocated)v->h->release(v->h->context,v->allocated);
+ v->h->release(v->h->context,v);}
 static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
  Volume*v=vol;if(!v||!i||i->structure_bytes<sizeof(*i))return IFS_FS_INVALID;
- i->variant=12;i->block_bytes=B;i->max_name_bytes=255;i->total_bytes=v->blocks*B;i->free_bytes=v->free*B;return 0;
+ i->variant=12;i->block_bytes=B;i->max_name_bytes=v->state?63:255;i->total_bytes=v->blocks*B;i->free_bytes=v->free*B;return 0;
 }
-static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
+static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
  if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
  *out=NULL;if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
  uint32_t variant;int rc=identify(h,&variant);if(rc)return rc;
@@ -276,7 +283,7 @@ static int mounted_stat(void *handle, const char *path, IfsFsEntryV2 *entry)
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = stat_path(v, path, entry);
+    rc = v->dirty?IFS_FS_BUSY:stat_path(v, path, entry);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -287,7 +294,7 @@ static int mounted_directory_entry(void *handle, const char *path, uint32_t inde
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = list_path(v, path, index, entry);
+    rc = v->dirty?IFS_FS_BUSY:list_path(v, path, index, entry);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -298,7 +305,7 @@ static int mounted_read(void *handle, const char *path, uint64_t offset, void *b
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = read_path(v, path, offset, buffer, length);
+    rc = v->dirty?IFS_FS_BUSY:read_path(v, path, offset, buffer, length);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }

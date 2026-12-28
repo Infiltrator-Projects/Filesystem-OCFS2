@@ -155,7 +155,7 @@ static void system_inode(const State *s,const Maps *m,unsigned b,uint8_t *p)
         flags=0x480;n=b==BITMAP?s->end:b==INODEMAP?32:b==USERMAP?1024:0;break;
     }
     base_inode(s,b,p,dir?0040755:0100644,flags,n,n*B,dir?2+(b==ROOT||b==SYS):1,s->created);
-    if(b==LOCAL){p16(p+192,B-208);return;}
+    if(b==LOCAL){p16(p+196,B-208);return;}
     if(b==TRUNC){p16(p+192,(B-200)/8);return;}
     if(flags==0x480){
         p32(p+188,n);p16(p+192,b==BITMAP?CPG:b==INODEMAP?32:1024);
