@@ -3,6 +3,7 @@
  * the pinned Linux v6.12 format reference. No kernel, libc or tool backend.
  * Recognition is not evidence of a safe mounted namespace or mutation.
  */
+#include <infiltratr/filesystem_partition_provider_v2.h>
 #include <infiltratr/filesystem_module_v2.h>
 static inline uint32_t le16(const uint8_t *p){return p[0]|((uint32_t)p[1]<<8);}
 static inline uint32_t le32(const uint8_t *p){return le16(p)|(le16(p+2)<<16);}
@@ -97,9 +98,12 @@ static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
  if(id==IFS_FS_GROUP_CORE)return &core.header;
  return id==IFS_FS_GROUP_VOLUME?&volume_ops.header:NULL;
 }
-static const IfsFsModuleApiV2 api={
- .abi_version=2,.structure_bytes=sizeof(IfsFsModuleApiV2),.format_id="ocfs2",
+static const IfsPartitionModuleV2 api = {
+    {
+ .abi_version=2,.structure_bytes=sizeof(IfsPartitionModuleV2),.format_id="ocfs2",
     .runtime_profiles = IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE,
  .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_DEFRAG)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query
+},
+    IFS_PARTITION_PROVIDER_V2
 };
-__attribute__((visibility("default"))) const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void){return &api;}
+__attribute__((visibility("default"))) const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void){return &api.base;}
