@@ -126,7 +126,7 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           dpkg-deb -x "dist/filesystem-ocfs2_$(cat VERSION)_amd64.deb" "$work"
-          export IFS_TEST_MODULE_PARENT="$work/System"
+          export IFS_TEST_MODULE_PARENT="$work/System/Libraries"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/OCFS2.so"
           cmp build/OCFS2.so "$module"
           bash tests/check-single-driver.sh "$module"
@@ -198,8 +198,8 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
           deb="filesystem-ocfs2_${version}_amd64.deb"
-          pdf="System/Resources/Documentation/Filesystem-OCFS2.pdf"
-          so="System/Filesystems/OCFS2.so"
+          pdf="System/Resources/Manuals/Filesystems/OCFS2.pdf"
+          so="System/Libraries/Filesystems/OCFS2.so"
           for package in "dist/$deb" "$work/native/$deb"; do
             test "$(dpkg-deb -f "$package" Package)" = 'filesystem-ocfs2'
             test "$(dpkg-deb -f "$package" Version)" = "$version"
